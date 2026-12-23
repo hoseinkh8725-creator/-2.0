@@ -1,0 +1,6 @@
+{
+  "name": "زمان یار",
+  "description": "اپلیکیشن تقویم و برنامه‌ریزی هوشمند شمسی راست‌به‌چپ با تشخیص تداخل، تحلیل زمان آزاد، خروجی جدولی و ویجت صفحه اصلی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

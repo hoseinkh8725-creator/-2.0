@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">زمان یار</string>
+    <string name="widget_description">نمایش برنامه روزانه شمسی، اولویت‌های بالا و درصد آزادی روز</string>
+    <string name="widget_label">زمان یار</string>
+</resources>
