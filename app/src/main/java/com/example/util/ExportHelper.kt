@@ -32,6 +32,9 @@ object ExportHelper {
             val priorityPart = if (occ.event.isHighPriority) " ⭐" else ""
             sb.append("${(index + 1).toPersianDigits()}. ${occ.event.title}$priorityPart\n")
             sb.append("   تاریخ: $dateStr | ساعت: $timeStr | دسته: $catName$locPart\n")
+            if (occ.event.hasNote()) {
+                sb.append("   یادداشت: ${occ.event.note}\n")
+            }
         }
         sb.append("──────────────────\n")
         sb.append("جمع: ${occurrences.size.toPersianDigits()} رویداد")
@@ -45,7 +48,7 @@ object ExportHelper {
     ): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("تاریخ,از ساعت,تا ساعت,عنوان,دسته‌بندی,مکان,اولویت بالا\n")
+        sb.append("تاریخ,از ساعت,تا ساعت,عنوان,دسته‌بندی,مکان,اولویت بالا,یادداشت\n")
         occurrences.forEach { occ ->
             val dateStr = occ.date.formatWithYear()
             val startStr = formatTimeMinutes(occ.startMinutes)
@@ -54,7 +57,8 @@ object ExportHelper {
             val cat = csvEscape(categoriesById[occ.event.categoryId]?.nameFa ?: "عمومی")
             val loc = csvEscape(occ.event.location)
             val priority = if (occ.event.isHighPriority) "بله" else "خیر"
-            sb.append("$dateStr,$startStr,$endStr,$title,$cat,$loc,$priority\n")
+            val note = csvEscape(occ.event.note.orEmpty())
+            sb.append("$dateStr,$startStr,$endStr,$title,$cat,$loc,$priority,$note\n")
         }
         return sb.toString()
     }

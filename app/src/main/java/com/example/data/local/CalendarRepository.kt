@@ -28,7 +28,10 @@ data class ConflictResult(
     val suggestedSlots: List<FreeSlot>
 )
 
-class CalendarRepository(private val db: CalendarDatabase) {
+class CalendarRepository(
+    private val db: CalendarDatabase,
+    private val onDataChanged: (suspend () -> Unit)? = null
+) {
     private val eventDao = db.eventDao()
     private val categoryDao = db.categoryDao()
     private val templateDao = db.templateDao()
@@ -40,17 +43,36 @@ class CalendarRepository(private val db: CalendarDatabase) {
     val settings: Flow<List<SettingEntity>> = settingDao.observeAllSettings()
 
     suspend fun getAllEventsOnce(): List<EventEntity> = eventDao.getAllEventsOnce()
+    suspend fun getEventsForDateSortedByStart(dateKey: Int): List<EventEntity> =
+        eventDao.getEventsForDateSortedByStart(dateKey)
+    suspend fun getEventById(id: Long): EventEntity? = eventDao.getEventById(id)
     suspend fun getAllCategoriesOnce(): List<CategoryEntity> = categoryDao.getAllCategoriesOnce()
 
-    suspend fun addEvent(event: EventEntity): Long = eventDao.insertEvent(event)
+    suspend fun addEvent(event: EventEntity): Long {
+        val insertedId = eventDao.insertEvent(event.copy(note = normalizeNote(event.note)))
+        notifyDataChanged()
+        return insertedId
+    }
 
-    suspend fun updateEvent(event: EventEntity) = eventDao.updateEvent(event)
+    suspend fun updateEvent(event: EventEntity) {
+        eventDao.updateEvent(event.copy(note = normalizeNote(event.note)))
+        notifyDataChanged()
+    }
 
-    suspend fun deleteEvent(event: EventEntity) = eventDao.deleteEvent(event)
+    suspend fun deleteEvent(event: EventEntity) {
+        eventDao.deleteEvent(event)
+        notifyDataChanged()
+    }
 
-    suspend fun deleteEventsByIds(ids: List<Long>) = eventDao.deleteEventsByIds(ids)
+    suspend fun deleteEventsByIds(ids: List<Long>) {
+        eventDao.deleteEventsByIds(ids)
+        notifyDataChanged()
+    }
 
-    suspend fun restoreEvents(events: List<EventEntity>) = eventDao.insertEvents(events)
+    suspend fun restoreEvents(events: List<EventEntity>) {
+        eventDao.insertEvents(events.map { it.copy(note = normalizeNote(it.note)) })
+        notifyDataChanged()
+    }
 
     suspend fun addTemplate(template: TemplateEntity): Long = templateDao.insertTemplate(template)
 
@@ -58,15 +80,79 @@ class CalendarRepository(private val db: CalendarDatabase) {
 
     suspend fun deleteTemplate(template: TemplateEntity) = templateDao.deleteTemplate(template)
 
-    suspend fun setSetting(key: String, value: String) =
+    suspend fun setSetting(key: String, value: String) {
         settingDao.putSetting(SettingEntity(key, value))
+        if (key == SettingKeys.ACTIVE_START_MINUTES ||
+            key == SettingKeys.ACTIVE_END_MINUTES ||
+            key == SettingKeys.WIDGET_SHOW_HIGH_PRIORITY
+        ) {
+            notifyDataChanged()
+        }
+    }
 
     suspend fun getSetting(key: String): String? = settingDao.getSetting(key)
 
-    /** Ensures default categories and templates exist if DB was opened empty */
+    suspend fun addCategory(nameFa: String): Result<CategoryEntity> {
+        val current = categoryDao.getAllCategoriesOnce()
+        val validation = com.example.util.CategoryValidator.validateNewCategoryName(nameFa, current)
+        if (validation is com.example.util.CategoryValidationResult.Invalid) {
+            return Result.failure(IllegalArgumentException(validation.errorMessageFa))
+        }
+        val trimmed = nameFa.trim()
+        val nextSortOrder = (current.maxOfOrNull { it.sortOrder } ?: 0) + 1
+        val colorHex = com.example.util.CategoryDefaults.FALLBACK_COLORS[
+            current.size % com.example.util.CategoryDefaults.FALLBACK_COLORS.size
+        ]
+        val newCategory = CategoryEntity(
+            id = "cat_${System.currentTimeMillis()}",
+            nameFa = trimmed,
+            colorHex = colorHex,
+            sortOrder = nextSortOrder
+        )
+        categoryDao.insertCategory(newCategory)
+        notifyDataChanged()
+        return Result.success(newCategory)
+    }
+
+    suspend fun deleteCategory(
+        categoryId: String,
+        deleteMode: com.example.util.CategoryDeleteMode
+    ): Boolean {
+        val current = categoryDao.getAllCategoriesOnce()
+        if (!com.example.util.CategoryValidator.canDeleteCategory(categoryId, current)) {
+            return false
+        }
+        when (deleteMode) {
+            com.example.util.CategoryDeleteMode.REASSIGN_TO_GENERAL -> {
+                categoryDao.reassignEventsCategory(categoryId, com.example.util.CategoryDefaults.GENERAL_ID)
+            }
+            com.example.util.CategoryDeleteMode.CLEAR_CATEGORY_AND_FILTER -> {
+                categoryDao.clearEventsCategory(categoryId)
+            }
+        }
+        categoryDao.deleteCategoryById(categoryId)
+        notifyDataChanged()
+        return true
+    }
+
+    private suspend fun notifyDataChanged() {
+        onDataChanged?.invoke()
+    }
+
+    /** Ensures default categories (including protected general fallback) and templates exist if DB was opened empty or upgraded */
     suspend fun ensureDefaultsPresent() {
-        if (categoryDao.getAllCategoriesOnce().isEmpty()) {
+        val existing = categoryDao.getAllCategoriesOnce()
+        if (existing.isEmpty()) {
             categoryDao.insertCategories(CalendarDatabase.DEFAULT_CATEGORIES)
+        } else if (existing.none { it.id == com.example.util.CategoryDefaults.GENERAL_ID }) {
+            categoryDao.insertCategory(
+                CategoryEntity(
+                    id = com.example.util.CategoryDefaults.GENERAL_ID,
+                    nameFa = com.example.util.CategoryDefaults.GENERAL_NAME_FA,
+                    colorHex = com.example.util.CategoryDefaults.GENERAL_COLOR_HEX,
+                    sortOrder = -1
+                )
+            )
         }
         if (templateDao.getAllTemplatesOnce().isEmpty()) {
             templateDao.insertTemplates(CalendarDatabase.DEFAULT_TEMPLATES)
@@ -90,6 +176,9 @@ class CalendarRepository(private val db: CalendarDatabase) {
                 put("categoryId", e.categoryId)
                 put("isHighPriority", e.isHighPriority)
                 put("repeatRule", e.repeatRule)
+                if (!e.note.isNullOrBlank()) {
+                    put("note", e.note)
+                }
             })
         }
         root.put("events", eventsArr)
@@ -129,7 +218,12 @@ class CalendarRepository(private val db: CalendarDatabase) {
                     location = obj.optString("location", ""),
                     categoryId = obj.optString("categoryId", "work"),
                     isHighPriority = obj.optBoolean("isHighPriority", false),
-                    repeatRule = obj.optString("repeatRule", RepeatRule.NONE.name)
+                    repeatRule = obj.optString("repeatRule", RepeatRule.NONE.name),
+                    note = if (obj.has("note") && !obj.isNull("note")) {
+                        normalizeNote(obj.optString("note", ""))
+                    } else {
+                        null
+                    }
                 )
             )
         }
@@ -158,6 +252,7 @@ class CalendarRepository(private val db: CalendarDatabase) {
             templateDao.insertTemplates(parsedTemplates)
         }
         setSetting(SettingKeys.LAST_BACKUP_DATE, JalaliDate.today().formatShort())
+        notifyDataChanged()
         return parsedEvents.size
     }
 
@@ -177,11 +272,23 @@ class CalendarRepository(private val db: CalendarDatabase) {
             }
         }
 
+        /** Normalizes optional event note: trims whitespace and turns blank strings into null. */
+        fun normalizeNote(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Sorts event occurrences strictly by start time ascending (no priority grouping or reordering).
+         * Priority is preserved purely as a display indicator on each item.
+         */
+        fun sortEventsChronologically(events: List<EventOccurrence>): List<EventOccurrence> {
+            return events.sortedWith(compareBy({ it.startMinutes }, { it.endMinutes }))
+        }
+
         fun eventsForDate(allEvents: List<EventEntity>, date: JalaliDate): List<EventOccurrence> {
-            return allEvents
-                .filter { occursOnDate(it, date) }
-                .map { EventOccurrence(it, date) }
-                .sortedWith(compareBy({ it.startMinutes }, { it.endMinutes }))
+            return sortEventsChronologically(
+                allEvents
+                    .filter { occursOnDate(it, date) }
+                    .map { EventOccurrence(it, date) }
+            )
         }
 
         fun eventsInRange(

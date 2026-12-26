@@ -25,9 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
@@ -60,11 +62,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TemplateEntity
-import com.example.ui.components.CategoryDot
 import com.example.ui.theme.AppRadii
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.ThemeMode
-import com.example.ui.theme.categoryColorFromHex
 import com.example.ui.viewmodel.CalendarUiState
 import com.example.util.formatTimeMinutes
 
@@ -74,6 +74,8 @@ fun SettingsScreen(
     onOpenExport: () -> Unit,
     onOpenWidgetPreview: () -> Unit,
     onOpenTemplatesSheet: () -> Unit,
+    onOpenCategoriesManager: () -> Unit,
+    onOpenOnboarding: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onExportBackup: (Uri) -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -257,7 +259,61 @@ fun SettingsScreen(
             }
         }
 
-        // Card 3: Appearance & Categories
+        // Card 3: Categories Management
+        item(key = "settings_categories_card") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(AppRadii.Lg))
+                    .clip(RoundedCornerShape(AppRadii.Lg))
+                    .clickable(onClick = onOpenCategoriesManager)
+                    .testTag("settings_categories_card"),
+                shape = RoundedCornerShape(AppRadii.Lg),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(AppSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Category,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "مدیریت دسته‌بندی‌ها",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "افزودن یا حذف دسته‌بندی‌های رویداد",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Card 4: Appearance
         item(key = "settings_theme_card") {
             Surface(
                 modifier = Modifier
@@ -284,7 +340,7 @@ fun SettingsScreen(
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = "ظاهر و دسته‌بندی‌ها",
+                            text = "ظاهر برنامه",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -309,7 +365,7 @@ fun SettingsScreen(
                                         else MaterialTheme.colorScheme.surfaceVariant
                                     )
                                     .clickable { onSelectThemeMode(mode) }
-                                    .padding(vertical = 10.dp)
+                                    .padding(vertical = 12.dp)
                                     .testTag("theme_opt_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -322,25 +378,60 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
+        // Card 5: Onboarding Guide
+        item(key = "settings_onboarding_card") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(AppRadii.Lg))
+                    .clip(RoundedCornerShape(AppRadii.Lg))
+                    .clickable(onClick = onOpenOnboarding)
+                    .testTag("settings_onboarding_card"),
+                shape = RoundedCornerShape(AppRadii.Lg),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(AppSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
                     ) {
-                        Text(
-                            text = "دسته‌بندی‌های رنگی",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            state.categories.forEach { cat ->
-                                CategoryDot(color = categoryColorFromHex(cat.colorHex), sizeDp = 12)
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "راهنمای استفاده",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "مرور دوباره آموزش امکانات کلیدی برنامه",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

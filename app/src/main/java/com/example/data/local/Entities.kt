@@ -32,10 +32,13 @@ data class EventEntity(
     val categoryId: String = "work",
     val isHighPriority: Boolean = false,
     val repeatRule: String = RepeatRule.NONE.name,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val note: String? = null
 ) {
     fun repeatRuleEnum(): RepeatRule =
         RepeatRule.entries.firstOrNull { it.name == repeatRule } ?: RepeatRule.NONE
+
+    fun hasNote(): Boolean = !note.isNullOrBlank()
 }
 
 @Entity(tableName = "templates")

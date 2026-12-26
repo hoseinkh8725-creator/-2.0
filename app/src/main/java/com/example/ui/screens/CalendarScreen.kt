@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +28,14 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,17 +54,16 @@ import com.example.ui.components.EmptyEventsState
 import com.example.ui.components.EventCard
 import com.example.ui.theme.AppRadii
 import com.example.ui.theme.AppSpacing
-import com.example.ui.theme.CatHealth
-import com.example.ui.theme.CatPersonal
-import com.example.ui.theme.CatStudy
 import com.example.ui.theme.CatUrgent
 import com.example.ui.theme.CatWork
 import com.example.ui.theme.categoryColorFromHex
+import com.example.ui.viewmodel.CalendarFilterKeys
 import com.example.ui.viewmodel.CalendarUiState
 import com.example.ui.viewmodel.CalendarViewMode
-import com.example.ui.viewmodel.EventFilter
+import com.example.util.CalendarDayVisualState
 import com.example.util.JalaliCalendar
 import com.example.util.JalaliDate
+import com.example.util.resolveCalendarDayVisualState
 import com.example.util.toPersianDigits
 
 @Composable
@@ -71,9 +74,10 @@ fun CalendarScreen(
     onToggleEventSelection: (Long) -> Unit,
     onDeleteSelected: () -> Unit,
     onSetViewMode: (CalendarViewMode) -> Unit,
-    onSelectFilter: (EventFilter) -> Unit,
+    onSelectFilterKey: (String) -> Unit,
     onSelectDate: (JalaliDate) -> Unit,
     onShiftMonth: (Int) -> Unit,
+    onOpenEventDetails: (EventEntity) -> Unit,
     onEditEvent: (EventEntity) -> Unit,
     onDuplicateEvent: (EventEntity) -> Unit,
     onDeleteEvent: (EventEntity) -> Unit,
@@ -92,20 +96,17 @@ fun CalendarScreen(
         (0..6).map { start.plusDays(it) }
     }
 
-    val filterPredicate: (EventOccurrence) -> Boolean = remember(state.calendarFilter) {
+    val filterPredicate: (EventOccurrence) -> Boolean = remember(state.calendarFilterKey) {
         { occ ->
-            when (state.calendarFilter) {
-                EventFilter.ALL -> true
-                EventFilter.HIGH_PRIORITY -> occ.event.isHighPriority
-                EventFilter.WORK -> occ.event.categoryId == "work"
-                EventFilter.STUDY -> occ.event.categoryId == "study"
-                EventFilter.PERSONAL -> occ.event.categoryId == "personal"
-                EventFilter.HEALTH -> occ.event.categoryId == "health"
+            when (state.calendarFilterKey) {
+                CalendarFilterKeys.ALL -> true
+                CalendarFilterKeys.HIGH_PRIORITY -> occ.event.isHighPriority
+                else -> occ.event.categoryId == state.calendarFilterKey
             }
         }
     }
 
-    val selectedDayEvents = remember(state.allEvents, state.calendarSelectedDate, state.calendarFilter) {
+    val selectedDayEvents = remember(state.allEvents, state.calendarSelectedDate, state.calendarFilterKey) {
         CalendarRepository.eventsForDate(state.allEvents, state.calendarSelectedDate)
             .filter(filterPredicate)
     }
@@ -228,7 +229,7 @@ fun CalendarScreen(
             }
         }
 
-        // Horizontal filter chips
+        // Horizontal dynamic filter chips
         item(key = "cal_filters") {
             Row(
                 modifier = Modifier
@@ -239,39 +240,26 @@ fun CalendarScreen(
             ) {
                 FilterChipPill(
                     label = "همه",
-                    selected = state.calendarFilter == EventFilter.ALL,
-                    onClick = { onSelectFilter(EventFilter.ALL) }
+                    selected = state.calendarFilterKey == CalendarFilterKeys.ALL,
+                    testTag = "cal_filter_all",
+                    onClick = { onSelectFilterKey(CalendarFilterKeys.ALL) }
                 )
                 FilterChipPill(
                     label = "اولویت بالا",
-                    selected = state.calendarFilter == EventFilter.HIGH_PRIORITY,
+                    selected = state.calendarFilterKey == CalendarFilterKeys.HIGH_PRIORITY,
                     isPriority = true,
-                    onClick = { onSelectFilter(EventFilter.HIGH_PRIORITY) }
+                    testTag = "cal_filter_high_priority",
+                    onClick = { onSelectFilterKey(CalendarFilterKeys.HIGH_PRIORITY) }
                 )
-                FilterChipPill(
-                    label = "کاری",
-                    selected = state.calendarFilter == EventFilter.WORK,
-                    dotColor = CatWork,
-                    onClick = { onSelectFilter(EventFilter.WORK) }
-                )
-                FilterChipPill(
-                    label = "آموزش",
-                    selected = state.calendarFilter == EventFilter.STUDY,
-                    dotColor = CatStudy,
-                    onClick = { onSelectFilter(EventFilter.STUDY) }
-                )
-                FilterChipPill(
-                    label = "شخصی",
-                    selected = state.calendarFilter == EventFilter.PERSONAL,
-                    dotColor = CatPersonal,
-                    onClick = { onSelectFilter(EventFilter.PERSONAL) }
-                )
-                FilterChipPill(
-                    label = "ورزش",
-                    selected = state.calendarFilter == EventFilter.HEALTH,
-                    dotColor = CatHealth,
-                    onClick = { onSelectFilter(EventFilter.HEALTH) }
-                )
+                state.categories.filter { it.id != "urgent" }.forEach { cat ->
+                    FilterChipPill(
+                        label = cat.nameFa,
+                        selected = state.calendarFilterKey == cat.id,
+                        dotColor = categoryColorFromHex(cat.colorHex),
+                        testTag = "cal_filter_${cat.id}",
+                        onClick = { onSelectFilterKey(cat.id) }
+                    )
+                }
             }
         }
 
@@ -335,36 +323,63 @@ fun CalendarScreen(
                                 }
                             }
 
-                            // Month cells
+                            // Month cells with Dual Indicator (Selected + Today)
                             monthCells.chunked(7).forEach { week ->
                                 Row(modifier = Modifier.fillMaxWidth()) {
                                     week.forEach { cell ->
-                                        val isSelected = cell.date == state.calendarSelectedDate
+                                        val visualState = resolveCalendarDayVisualState(
+                                            date = cell.date,
+                                            selectedDate = state.calendarSelectedDate,
+                                            today = state.today,
+                                            inCurrentMonth = cell.inCurrentMonth
+                                        )
+                                        val isSelected = visualState == CalendarDayVisualState.SELECTED
+                                        val isTodaySecondary = visualState == CalendarDayVisualState.TODAY_SECONDARY
                                         val dayEvts = CalendarRepository.eventsForDate(state.allEvents, cell.date)
                                             .filter(filterPredicate)
-                                        val dayColor = when {
-                                            isSelected -> MaterialTheme.colorScheme.onPrimary
-                                            !cell.inCurrentMonth -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                            cell.date.isFriday() -> MaterialTheme.colorScheme.error
-                                            else -> MaterialTheme.colorScheme.onSurface
+                                        val dayColor = when (visualState) {
+                                            CalendarDayVisualState.SELECTED -> MaterialTheme.colorScheme.onPrimary
+                                            CalendarDayVisualState.TODAY_SECONDARY -> MaterialTheme.colorScheme.primary
+                                            CalendarDayVisualState.OUT_OF_MONTH -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            CalendarDayVisualState.NORMAL -> if (cell.date.isFriday()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                        }
+                                        val bgColor = when (visualState) {
+                                            CalendarDayVisualState.SELECTED -> MaterialTheme.colorScheme.primary
+                                            CalendarDayVisualState.TODAY_SECONDARY -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                            else -> Color.Transparent
+                                        }
+                                        val borderMod = if (isTodaySecondary) {
+                                            Modifier.border(
+                                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                                RoundedCornerShape(AppRadii.Md)
+                                            )
+                                        } else {
+                                            Modifier
                                         }
 
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .padding(horizontal = 1.dp, vertical = 1.dp)
                                                 .clip(RoundedCornerShape(AppRadii.Md))
-                                                .background(
-                                                    if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
-                                                )
+                                                .background(bgColor)
+                                                .then(borderMod)
                                                 .clickable { onSelectDate(cell.date) }
-                                                .padding(vertical = 8.dp),
+                                                .padding(vertical = 8.dp)
+                                                .testTag(
+                                                    when {
+                                                        isSelected -> "cal_month_day_selected_${cell.date.toKey()}"
+                                                        isTodaySecondary -> "cal_month_day_today_secondary_${cell.date.toKey()}"
+                                                        else -> "cal_month_day_${cell.date.toKey()}"
+                                                    }
+                                                ),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(
                                                 text = cell.date.day.toPersianDigits(),
                                                 style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (isSelected || cell.date == state.today) FontWeight.Bold else FontWeight.Medium
+                                                    fontWeight = if (isSelected || isTodaySecondary) FontWeight.Bold else FontWeight.Medium
                                                 ),
                                                 color = dayColor
                                             )
@@ -402,6 +417,17 @@ fun CalendarScreen(
                                     }
                                 }
                             }
+
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+
+                            CalendarDualIndicatorFooter(
+                                today = state.today,
+                                showReturnToToday = state.calendarSelectedDate != state.today,
+                                onReturnToToday = { onSelectDate(state.today) }
+                            )
                         }
                     }
                 }
@@ -415,42 +441,93 @@ fun CalendarScreen(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(AppSpacing.CardGap),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
                         ) {
-                            weekDays.forEach { d ->
-                                val isSelected = d == state.calendarSelectedDate
-                                val evts = CalendarRepository.eventsForDate(state.allEvents, d).filter(filterPredicate)
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(AppRadii.Md))
-                                        .background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                        .clickable { onSelectDate(d) }
-                                        .padding(vertical = 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = d.shortDayName(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                weekDays.forEach { d ->
+                                    val visualState = resolveCalendarDayVisualState(
+                                        date = d,
+                                        selectedDate = state.calendarSelectedDate,
+                                        today = state.today
                                     )
-                                    Text(
-                                        text = d.day.toPersianDigits(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${evts.size.toPersianDigits()}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary
-                                    )
+                                    val isSelected = visualState == CalendarDayVisualState.SELECTED
+                                    val isTodaySecondary = visualState == CalendarDayVisualState.TODAY_SECONDARY
+                                    val evts = CalendarRepository.eventsForDate(state.allEvents, d).filter(filterPredicate)
+                                    val bgColor = when (visualState) {
+                                        CalendarDayVisualState.SELECTED -> MaterialTheme.colorScheme.primary
+                                        CalendarDayVisualState.TODAY_SECONDARY -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    }
+                                    val borderMod = if (isTodaySecondary) {
+                                        Modifier.border(
+                                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                            RoundedCornerShape(AppRadii.Md)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(AppRadii.Md))
+                                            .background(bgColor)
+                                            .then(borderMod)
+                                            .clickable { onSelectDate(d) }
+                                            .padding(vertical = 10.dp)
+                                            .testTag(
+                                                when {
+                                                    isSelected -> "cal_week_day_selected_${d.toKey()}"
+                                                    isTodaySecondary -> "cal_week_day_today_secondary_${d.toKey()}"
+                                                    else -> "cal_week_day_${d.toKey()}"
+                                                }
+                                            ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = d.shortDayName(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = when {
+                                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                                isTodaySecondary -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        Text(
+                                            text = d.day.toPersianDigits(),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = if (isSelected || isTodaySecondary) FontWeight.Bold else FontWeight.SemiBold
+                                            ),
+                                            color = when {
+                                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                                isTodaySecondary -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                        Text(
+                                            text = evts.size.toPersianDigits(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                            else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                            CalendarDualIndicatorFooter(
+                                today = state.today,
+                                showReturnToToday = state.calendarSelectedDate != state.today,
+                                onReturnToToday = { onSelectDate(state.today) }
+                            )
                         }
                     }
                 }
@@ -549,6 +626,7 @@ fun CalendarScreen(
                         multiSelectMode = state.calendarMultiSelect,
                         isSelected = occ.event.id in state.calendarSelectedIds,
                         onToggleSelect = { onToggleEventSelection(occ.event.id) },
+                        onClick = { onOpenEventDetails(occ.event) },
                         onEdit = { onEditEvent(occ.event) },
                         onDuplicate = { onDuplicateEvent(occ.event) },
                         onDelete = { onDeleteEvent(occ.event) }
@@ -560,11 +638,100 @@ fun CalendarScreen(
 }
 
 @Composable
+private fun CalendarDualIndicatorFooter(
+    today: JalaliDate,
+    showReturnToToday: Boolean,
+    onReturnToToday: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+                Text(
+                    text = "روز انتخاب‌شده",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                        .border(
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            CircleShape
+                        )
+                )
+                Text(
+                    text = "امروز (${today.formatShort()})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (showReturnToToday) {
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(AppRadii.Full))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClick = onReturnToToday)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("calendar_return_today_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Today,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "بازگشت به امروز",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FilterChipPill(
     label: String,
     selected: Boolean,
     dotColor: Color? = null,
     isPriority: Boolean = false,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     val bgColor = when {
@@ -580,10 +747,12 @@ private fun FilterChipPill(
 
     Row(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(AppRadii.Full))
             .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {

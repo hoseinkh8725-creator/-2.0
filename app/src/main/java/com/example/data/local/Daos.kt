@@ -16,6 +16,9 @@ interface EventDao {
     @Query("SELECT * FROM events ORDER BY dateKey ASC, startMinutes ASC")
     suspend fun getAllEventsOnce(): List<EventEntity>
 
+    @Query("SELECT * FROM events WHERE dateKey = :dateKey ORDER BY startMinutes ASC")
+    suspend fun getEventsForDateSortedByStart(dateKey: Int): List<EventEntity>
+
     @Query("SELECT * FROM events WHERE id = :id LIMIT 1")
     suspend fun getEventById(id: Long): EventEntity?
 
@@ -47,7 +50,19 @@ interface CategoryDao {
     suspend fun getAllCategoriesOnce(): List<CategoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategory(category: CategoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE id = :categoryId")
+    suspend fun deleteCategoryById(categoryId: String)
+
+    @Query("UPDATE events SET categoryId = :newCategoryId WHERE categoryId = :oldCategoryId")
+    suspend fun reassignEventsCategory(oldCategoryId: String, newCategoryId: String)
+
+    @Query("UPDATE events SET categoryId = '' WHERE categoryId = :oldCategoryId")
+    suspend fun clearEventsCategory(oldCategoryId: String)
 }
 
 @Dao

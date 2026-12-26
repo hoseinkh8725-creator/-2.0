@@ -16,6 +16,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -24,14 +25,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.components.GlassBottomNavigation
 import com.example.ui.components.GradientAddFab
 import com.example.ui.screens.AddEventBottomSheet
 import com.example.ui.screens.CalendarScreen
+import com.example.ui.screens.CategoriesManagerScreen
+import com.example.ui.screens.EventDetailsScreen
 import com.example.ui.screens.ExportBottomSheet
 import com.example.ui.screens.FreeSlotsScreen
 import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TemplatesManagerSheet
 import com.example.ui.screens.WidgetPreviewScreen
@@ -55,6 +62,18 @@ class MainActivity : ComponentActivity() {
             val snackbarHostState = remember { SnackbarHostState() }
             val scope = rememberCoroutineScope()
             val context = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            // Lifecycle-aware 1-minute clock ticker (stops in background, zero leaks)
+            LaunchedEffect(lifecycleOwner) {
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    viewModel.refreshCurrentTime()
+                    while (true) {
+                        delay(60_000L)
+                        viewModel.refreshCurrentTime()
+                    }
+                }
+            }
 
             // Show Undo Snackbar for 5 seconds after edit/delete/export events
             LaunchedEffect(Unit) {
@@ -77,7 +96,23 @@ class MainActivity : ComponentActivity() {
             }
 
             SmartCalendarTheme(themeMode = state.themeMode) {
-                if (state.showWidgetPreview) {
+                if (!state.onboardingReady) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {}
+                } else if (state.showOnboarding) {
+                    OnboardingScreen(
+                        onFinish = viewModel::completeOnboarding
+                    )
+                } else if (state.showCategoriesManager) {
+                    CategoriesManagerScreen(
+                        state = state,
+                        onBack = viewModel::closeCategoriesManager,
+                        onAddCategory = viewModel::addCategory,
+                        onDeleteCategory = viewModel::deleteCategory
+                    )
+                } else if (state.showWidgetPreview) {
                     WidgetPreviewScreen(
                         state = state,
                         onBack = viewModel::closeWidgetPreview,
@@ -87,6 +122,15 @@ class MainActivity : ComponentActivity() {
                             viewModel.openAddEventSheet()
                         },
                         onShowMessage = viewModel::showMessage
+                    )
+                } else if (state.selectedEventForDetails != null) {
+                    val detailsEvent = state.selectedEventForDetails!!
+                    EventDetailsScreen(
+                        event = detailsEvent,
+                        category = state.categoriesById[detailsEvent.categoryId],
+                        onBack = viewModel::closeEventDetails,
+                        onEdit = { viewModel.openEditEventSheet(detailsEvent) },
+                        onDelete = { viewModel.deleteEvent(detailsEvent) }
                     )
                 } else {
                     Scaffold(
@@ -124,6 +168,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenAddForGap = { date, start, end ->
                                         viewModel.openAddEventSheet(date, start, end)
                                     },
+                                    onOpenEventDetails = viewModel::openEventDetails,
                                     onEditEvent = viewModel::openEditEventSheet,
                                     onDuplicateEvent = viewModel::duplicateEvent,
                                     onDeleteEvent = viewModel::deleteEvent
@@ -136,9 +181,10 @@ class MainActivity : ComponentActivity() {
                                     onToggleEventSelection = viewModel::toggleCalendarEventSelection,
                                     onDeleteSelected = viewModel::deleteSelectedCalendarEvents,
                                     onSetViewMode = viewModel::setCalendarViewMode,
-                                    onSelectFilter = viewModel::setCalendarFilter,
+                                    onSelectFilterKey = viewModel::setCalendarFilterKey,
                                     onSelectDate = viewModel::selectCalendarDate,
                                     onShiftMonth = viewModel::shiftCalendarMonth,
+                                    onOpenEventDetails = viewModel::openEventDetails,
                                     onEditEvent = viewModel::openEditEventSheet,
                                     onDuplicateEvent = viewModel::duplicateEvent,
                                     onDeleteEvent = viewModel::deleteEvent
@@ -161,6 +207,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenExport = viewModel::openExportSheet,
                                     onOpenWidgetPreview = viewModel::openWidgetPreview,
                                     onOpenTemplatesSheet = viewModel::openTemplatesSheet,
+                                    onOpenCategoriesManager = viewModel::openCategoriesManager,
+                                    onOpenOnboarding = viewModel::reopenOnboarding,
                                     onSelectThemeMode = viewModel::setThemeMode,
                                     onExportBackup = { uri -> viewModel.exportBackupToUri(context, uri) },
                                     onImportBackup = { uri -> viewModel.importBackupFromUri(context, uri) }
@@ -224,7 +272,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWidgetIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(SmartCalendarWidget.EXTRA_OPEN_ADD_EVENT, false) == true) {
+        if (intent == null) return
+        val openEventId = intent.getLongExtra(SmartCalendarWidget.EXTRA_OPEN_EVENT_ID, -1L)
+        if (openEventId > 0L) {
+            intent.removeExtra(SmartCalendarWidget.EXTRA_OPEN_EVENT_ID)
+            viewModel.openEventDetailsById(openEventId)
+            return
+        }
+        if (intent.getBooleanExtra(SmartCalendarWidget.EXTRA_OPEN_ADD_EVENT, false)) {
             intent.removeExtra(SmartCalendarWidget.EXTRA_OPEN_ADD_EVENT)
             viewModel.selectTab(AppTab.HOME)
             viewModel.openAddEventSheet()

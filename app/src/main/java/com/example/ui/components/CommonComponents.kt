@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.LocationOn
@@ -82,6 +83,7 @@ fun EventCard(
     multiSelectMode: Boolean = false,
     isSelected: Boolean = false,
     onToggleSelect: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
@@ -107,7 +109,7 @@ fun EventCard(
             .shadow(elevation = 1.dp, shape = RoundedCornerShape(AppRadii.Lg), clip = false)
             .clip(RoundedCornerShape(AppRadii.Lg))
             .clickable {
-                if (multiSelectMode) onToggleSelect() else onEdit()
+                if (multiSelectMode) onToggleSelect() else (onClick ?: onEdit)()
             }
             .testTag("event_card_${event.id}"),
         shape = RoundedCornerShape(AppRadii.Lg),
@@ -195,8 +197,19 @@ fun EventCard(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (event.hasNote()) {
+                        Icon(
+                            imageVector = Icons.Filled.Description,
+                            contentDescription = "دارای یادداشت",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .testTag("event_note_icon_${event.id}")
+                        )
+                    }
                 }
 
                 if (event.location.isNotBlank()) {

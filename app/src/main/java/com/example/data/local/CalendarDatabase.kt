@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.util.JalaliDate
+import com.example.widget.SmartCalendarWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,7 +19,7 @@ import kotlinx.coroutines.launch
         TemplateEntity::class,
         SettingEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class CalendarDatabase : RoomDatabase() {
@@ -29,6 +31,16 @@ abstract class CalendarDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: CalendarDatabase? = null
+
+        /**
+         * Safe migration from v1 to v2: adds optional nullable `note` column to `events`
+         * without deleting or modifying any existing user records.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE events ADD COLUMN note TEXT DEFAULT NULL")
+            }
+        }
 
         fun getInstance(context: Context): CalendarDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -42,12 +54,13 @@ abstract class CalendarDatabase : RoomDatabase() {
                 CalendarDatabase::class.java,
                 "smart_calendar.db"
             )
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(SeedDatabaseCallback(context))
-                .fallbackToDestructiveMigration(true)
                 .build()
         }
 
         val DEFAULT_CATEGORIES = listOf(
+            CategoryEntity(id = "general", nameFa = "عمومی", colorHex = "#64748B", sortOrder = -1),
             CategoryEntity(id = "work", nameFa = "کاری", colorHex = "#2563EB", sortOrder = 0),
             CategoryEntity(id = "study", nameFa = "آموزش", colorHex = "#7C3AED", sortOrder = 1),
             CategoryEntity(id = "personal", nameFa = "شخصی", colorHex = "#059669", sortOrder = 2),
@@ -97,7 +110,8 @@ abstract class CalendarDatabase : RoomDatabase() {
                     endMinutes = 10 * 60 + 30,
                     location = "دفتر مرکزی، اتاق شیشه‌ای",
                     categoryId = "work",
-                    isHighPriority = false
+                    isHighPriority = false,
+                    note = "مرور اولویت‌های فصل جدید و زمان‌بندی انتشار نسخه بعدی."
                 ),
                 EventEntity(
                     title = "مطالعه معماری Compose Glance",
@@ -115,7 +129,8 @@ abstract class CalendarDatabase : RoomDatabase() {
                     endMinutes = 19 * 60,
                     location = "دفتر خیابان ولیعصر",
                     categoryId = "urgent",
-                    isHighPriority = true
+                    isHighPriority = true,
+                    note = "نسخه نهایی قرارداد به همراه ضمایم مالی آماده شود."
                 ),
                 EventEntity(
                     title = "مرور اسپرینت و برنامه‌ریزی",
@@ -198,6 +213,7 @@ abstract class CalendarDatabase : RoomDatabase() {
                         JalaliDate.today().minusDays(2).formatShort()
                     )
                 )
+                SmartCalendarWidgetUpdater.updateAll(context)
             }
         }
     }

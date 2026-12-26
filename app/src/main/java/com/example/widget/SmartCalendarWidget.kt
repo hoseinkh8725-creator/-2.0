@@ -52,6 +52,7 @@ class SmartCalendarWidget : GlanceAppWidget() {
 
     companion object {
         const val EXTRA_OPEN_ADD_EVENT = "extra_open_add_event"
+        const val EXTRA_OPEN_EVENT_ID = "extra_open_event_id"
         private val COMPACT_SIZE = DpSize(250.dp, 110.dp)
         private val EXPANDED_SIZE = DpSize(250.dp, 220.dp)
 
@@ -92,14 +93,7 @@ class SmartCalendarWidget : GlanceAppWidget() {
             day = Color(0xFFDCE3EC),
             night = Color(0xFF2A3441)
         )
-        private val ErrorContainer = ColorProvider(
-            day = Color(0xFFFFF1F2),
-            night = Color(0xFF2D161E)
-        )
-        private val OnErrorContainer = ColorProvider(
-            day = Color(0xFF9F1239),
-            night = Color(0xFFFECDD3)
-        )
+        private val UrgentBarColor = Color(0xFFE11D48)
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(setOf(COMPACT_SIZE, EXPANDED_SIZE))
@@ -119,6 +113,7 @@ class SmartCalendarWidget : GlanceAppWidget() {
                 putExtra(EXTRA_OPEN_ADD_EVENT, true)
             }
             WidgetContent(
+                context = context,
                 data = data,
                 isExpanded = isExpanded,
                 openHomeIntent = openHomeIntent,
@@ -134,35 +129,32 @@ class SmartCalendarWidget : GlanceAppWidget() {
         val today = JalaliDate.today()
         val allEvents = repo.getAllEventsOnce()
         val categories = repo.getAllCategoriesOnce().associateBy { it.id }
+
+        // Sorted strictly by startMinutes ASC with NO priority grouping or reordering
         val todayEvents = CalendarRepository.eventsForDate(allEvents, today)
         val activeStart = repo.getSetting(SettingKeys.ACTIVE_START_MINUTES)?.toIntOrNull() ?: (8 * 60)
         val activeEnd = repo.getSetting(SettingKeys.ACTIVE_END_MINUTES)?.toIntOrNull() ?: (22 * 60)
-        val showHighPriority = repo.getSetting(SettingKeys.WIDGET_SHOW_HIGH_PRIORITY)?.toBooleanStrictOrNull() ?: true
+        val showHighPriorityStar =
+            repo.getSetting(SettingKeys.WIDGET_SHOW_HIGH_PRIORITY)?.toBooleanStrictOrNull() ?: true
         val totalWindow = (activeEnd - activeStart).coerceAtLeast(60)
         val busyMinutes = CalendarRepository.computeBusyMinutes(todayEvents, activeStart, activeEnd)
         val freePercent = (((totalWindow - busyMinutes).coerceAtLeast(0) * 100f) / totalWindow).toInt()
         val nowMinutes = JalaliCalendar.currentTimeMinutes()
-
-        val highPriorityEvent = if (showHighPriority) {
-            todayEvents.firstOrNull { it.event.isHighPriority && it.endMinutes > nowMinutes }
-                ?: todayEvents.firstOrNull { it.event.isHighPriority }
-        } else null
-
-        val regularUpcoming = todayEvents.filter { it.event.id != highPriorityEvent?.event?.id }
 
         return WidgetData(
             dateLabel = today.formatFull(),
             totalCount = todayEvents.size,
             freePercent = freePercent,
             nowMinutes = nowMinutes,
-            highPriorityEvent = highPriorityEvent,
-            upcomingEvents = regularUpcoming,
+            showHighPriorityStar = showHighPriorityStar,
+            events = todayEvents,
             categoryColorsHex = categories.mapValues { it.value.colorHex }
         )
     }
 
     @Composable
     private fun WidgetContent(
+        context: Context,
         data: WidgetData,
         isExpanded: Boolean,
         openHomeIntent: Intent,
@@ -241,88 +233,19 @@ class SmartCalendarWidget : GlanceAppWidget() {
                     }
                 }
 
-                if (isExpanded) {
-                    Spacer(GlanceModifier.height(8.dp))
-                    Box(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(OutlineColor)
-                    ) {}
-                }
+                Spacer(GlanceModifier.height(8.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(OutlineColor)
+                ) {}
+                Spacer(GlanceModifier.height(8.dp))
 
-                Spacer(GlanceModifier.height(10.dp))
-
-                // High Priority Card
-                data.highPriorityEvent?.let { hp ->
-                    if (isExpanded) {
-                        Text(
-                            text = "اولویت بالا",
-                            style = TextStyle(
-                                color = OnErrorContainer,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        )
-                        Spacer(GlanceModifier.height(4.dp))
-                    }
-                    Row(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .cornerRadius(14.dp)
-                            .background(ErrorContainer)
-                            .padding(horizontal = 10.dp, vertical = if (isExpanded) 10.dp else 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_widget_star),
-                            contentDescription = "اولویت بالا",
-                            modifier = GlanceModifier.size(16.dp)
-                        )
-                        Spacer(GlanceModifier.width(6.dp))
-                        Column(modifier = GlanceModifier.defaultWeight()) {
-                            Text(
-                                text = hp.event.title,
-                                style = TextStyle(
-                                    color = OnErrorContainer,
-                                    fontSize = if (isExpanded) 13.sp else 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                maxLines = 1
-                            )
-                            if (isExpanded && hp.event.location.isNotBlank()) {
-                                Text(
-                                    text = hp.event.location,
-                                    style = TextStyle(
-                                        color = OnErrorContainer,
-                                        fontSize = 11.sp
-                                    ),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Spacer(GlanceModifier.width(6.dp))
-                        Text(
-                            text = if (isExpanded) {
-                                relativeTimeLabel(hp, data.nowMinutes)
-                            } else {
-                                formatTimeMinutes(hp.startMinutes)
-                            },
-                            style = TextStyle(
-                                color = OnErrorContainer,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                    Spacer(GlanceModifier.height(8.dp))
-                }
-
-                // Upcoming events list
+                // Unified chronological list of today's events (strictly sorted by startMinutes ASC)
                 if (isExpanded) {
                     Text(
-                        text = "برنامه‌های پیش‌رو",
+                        text = "برنامه‌های امروز",
                         style = TextStyle(
                             color = OnSurfaceVariant,
                             fontSize = 11.sp,
@@ -332,9 +255,9 @@ class SmartCalendarWidget : GlanceAppWidget() {
                     Spacer(GlanceModifier.height(6.dp))
                 }
 
-                val maxItems = if (isExpanded) 3 else 1
-                val displayList = data.upcomingEvents.take(maxItems)
-                if (displayList.isEmpty() && data.highPriorityEvent == null) {
+                val maxItems = if (isExpanded) 4 else 3
+                val displayList = data.events.take(maxItems)
+                if (displayList.isEmpty()) {
                     Box(
                         modifier = GlanceModifier.fillMaxWidth().padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
@@ -349,14 +272,32 @@ class SmartCalendarWidget : GlanceAppWidget() {
                     }
                 } else {
                     displayList.forEach { occ ->
-                        val catColor = parseGlanceColor(data.categoryColorsHex[occ.event.categoryId])
+                        val catColor = if (occ.event.isHighPriority && data.showHighPriorityStar) {
+                            UrgentBarColor
+                        } else {
+                            parseGlanceColor(data.categoryColorsHex[occ.event.categoryId])
+                        }
                         val isRunning = data.nowMinutes in occ.startMinutes until occ.endMinutes
+                        val showStar = occ.event.isHighPriority && data.showHighPriorityStar
+                        val hasNote = occ.event.hasNote()
+                        val openEventIntent = Intent(context, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            putExtra(EXTRA_OPEN_EVENT_ID, occ.event.id)
+                        }
+
                         Row(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .cornerRadius(12.dp)
-                                .background(if (isExpanded) SurfaceVariantBg else ColorProvider(Color.Transparent, Color.Transparent))
-                                .padding(horizontal = if (isExpanded) 10.dp else 4.dp, vertical = if (isExpanded) 7.dp else 2.dp),
+                                .cornerRadius(if (isExpanded) 12.dp else 6.dp)
+                                .background(
+                                    if (isExpanded) SurfaceVariantBg
+                                    else ColorProvider(Color.Transparent, Color.Transparent)
+                                )
+                                .padding(
+                                    horizontal = if (isExpanded) 10.dp else 4.dp,
+                                    vertical = if (isExpanded) 7.dp else 2.dp
+                                )
+                                .clickable(actionStartActivity(openEventIntent)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -368,18 +309,42 @@ class SmartCalendarWidget : GlanceAppWidget() {
                             ) {}
                             Spacer(GlanceModifier.width(8.dp))
                             Column(modifier = GlanceModifier.defaultWeight()) {
-                                Text(
-                                    text = occ.event.title,
-                                    style = TextStyle(
-                                        color = OnSurface,
-                                        fontSize = if (isExpanded) 13.sp else 12.sp,
-                                        fontWeight = if (isExpanded) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    maxLines = 1
-                                )
-                                if (isExpanded) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (showStar) {
+                                        Image(
+                                            provider = ImageProvider(R.drawable.ic_widget_star),
+                                            contentDescription = "اولویت بالا",
+                                            modifier = GlanceModifier.size(if (isExpanded) 14.dp else 13.dp)
+                                        )
+                                        Spacer(GlanceModifier.width(4.dp))
+                                    }
                                     Text(
-                                        text = "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)}",
+                                        text = occ.event.title,
+                                        style = TextStyle(
+                                            color = OnSurface,
+                                            fontSize = if (isExpanded) 13.sp else 12.sp,
+                                            fontWeight = if (isExpanded) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        maxLines = 1,
+                                        modifier = GlanceModifier.defaultWeight()
+                                    )
+                                    if (hasNote) {
+                                        Spacer(GlanceModifier.width(4.dp))
+                                        Image(
+                                            provider = ImageProvider(R.drawable.ic_widget_note),
+                                            contentDescription = "دارای یادداشت",
+                                            modifier = GlanceModifier.size(if (isExpanded) 13.dp else 12.dp)
+                                        )
+                                    }
+                                }
+                                if (isExpanded) {
+                                    val subText = if (occ.event.location.isNotBlank()) {
+                                        "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)} • ${occ.event.location}"
+                                    } else {
+                                        "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)}"
+                                    }
+                                    Text(
+                                        text = subText,
                                         style = TextStyle(
                                             color = OnSurfaceVariant,
                                             fontSize = 11.sp
@@ -389,7 +354,7 @@ class SmartCalendarWidget : GlanceAppWidget() {
                                 }
                             }
                             Spacer(GlanceModifier.width(6.dp))
-                            if (isRunning) {
+                            if (isExpanded && isRunning) {
                                 Box(
                                     modifier = GlanceModifier
                                         .cornerRadius(99.dp)
@@ -410,19 +375,18 @@ class SmartCalendarWidget : GlanceAppWidget() {
                                     text = if (isExpanded) {
                                         relativeTimeLabel(occ, data.nowMinutes)
                                     } else {
-                                        "تا ${formatTimeMinutes(occ.endMinutes)}"
+                                        formatTimeMinutes(occ.startMinutes)
                                     },
                                     style = TextStyle(
-                                        color = if (isExpanded) OnSurfaceVariant else PrimaryColor,
-                                        fontSize = 11.sp
+                                        color = if (isRunning && !isExpanded) PrimaryColor else OnSurfaceVariant,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isRunning && !isExpanded) FontWeight.Bold else FontWeight.Normal
                                     ),
                                     maxLines = 1
                                 )
                             }
                         }
-                        if (isExpanded) {
-                            Spacer(GlanceModifier.height(6.dp))
-                        }
+                        Spacer(GlanceModifier.height(if (isExpanded) 6.dp else 4.dp))
                     }
                 }
             }
@@ -458,7 +422,7 @@ private data class WidgetData(
     val totalCount: Int,
     val freePercent: Int,
     val nowMinutes: Int,
-    val highPriorityEvent: EventOccurrence?,
-    val upcomingEvents: List<EventOccurrence>,
+    val showHighPriorityStar: Boolean,
+    val events: List<EventOccurrence>,
     val categoryColorsHex: Map<String, String>
 )

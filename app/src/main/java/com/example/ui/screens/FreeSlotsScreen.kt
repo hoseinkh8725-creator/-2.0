@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,23 +17,28 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,9 +62,11 @@ import com.example.ui.theme.categoryColorFromHex
 import com.example.ui.viewmodel.CalendarUiState
 import com.example.ui.viewmodel.DateRangePreset
 import com.example.util.JalaliDate
+import com.example.util.computeTimelineProgressFraction
 import com.example.util.formatPersianDuration
 import com.example.util.formatTimeMinutes
 import com.example.util.toPersianDigits
+import kotlinx.coroutines.launch
 
 private data class TimelineSegment(
     val startMinutes: Int,
@@ -81,6 +89,8 @@ fun FreeSlotsScreen(
     modifier: Modifier = Modifier
 ) {
     val extended = SmartCalendarThemeExtras.colors
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var selectedSegmentInfo by remember { mutableStateOf("لمس کنید") }
     var showCustomStartPicker by remember { mutableStateOf(false) }
     var showCustomEndPicker by remember { mutableStateOf(false) }
@@ -169,6 +179,7 @@ fun FreeSlotsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -375,59 +386,148 @@ fun FreeSlotsScreen(
                         .padding(AppSpacing.Md),
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.CardGap)
                 ) {
+                    val isTodayChart = primaryDate == state.today
+                    val nowFraction = if (isTodayChart) {
+                        computeTimelineProgressFraction(state.nowMinutes, activeStart, activeEnd)
+                    } else null
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (primaryDate == state.today) "نمودار زمانی امروز" else "نمودار ${primaryDate.formatShort()}",
+                            text = if (isTodayChart) "نمودار زمانی امروز" else "نمودار ${primaryDate.formatShort()}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = selectedSegmentInfo,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier
-                                .padding(start = 8.dp)
-                                .testTag("timeline_detail_text")
-                        )
-                    }
-
-                    // Continuous proportional horizontal bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(AppRadii.Md))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(AppRadii.Md))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        segments.forEach { seg ->
-                            val segWeight = (seg.endMinutes - seg.startMinutes).coerceAtLeast(10).toFloat()
-                            val borderMod = if (seg.isFree) {
-                                Modifier.border(1.dp, extended.success, RoundedCornerShape(AppRadii.Sm))
-                            } else {
-                                Modifier
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(segWeight)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(AppRadii.Sm))
-                                    .background(seg.color)
-                                    .then(borderMod)
-                                    .clickable { selectedSegmentInfo = seg.infoText }
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(AppRadii.Full))
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .clickable {
+                                    if (state.freeSlotsRange != DateRangePreset.TODAY) {
+                                        onSelectRange(DateRangePreset.TODAY)
+                                    }
+                                    scope.launch {
+                                        listState.animateScrollToItem(2)
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("free_slots_jump_now_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MyLocation,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "برو به الان",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
                     }
 
-                    // Axis Labels with current time indicator
+                    Text(
+                        text = selectedSegmentInfo,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("timeline_detail_text")
+                    )
+
+                    // Continuous proportional horizontal bar with vertical current-time indicator
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val barTopOffset = if (nowFraction != null) 24.dp else 0.dp
+                        val totalWidth = maxWidth
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.height(barTopOffset))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(AppRadii.Md))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(AppRadii.Md))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                segments.forEach { seg ->
+                                    val segWeight = (seg.endMinutes - seg.startMinutes).coerceAtLeast(10).toFloat()
+                                    val borderMod = if (seg.isFree) {
+                                        Modifier.border(1.dp, extended.success, RoundedCornerShape(AppRadii.Sm))
+                                    } else {
+                                        Modifier
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(segWeight)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(AppRadii.Sm))
+                                            .background(seg.color)
+                                            .then(borderMod)
+                                            .clickable { selectedSegmentInfo = seg.infoText }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nowFraction != null) {
+                            val clampedBarX = (totalWidth - 8.dp) * nowFraction + 4.dp
+                            val badgeWidth = 96.dp
+                            val badgeStart = (clampedBarX - badgeWidth / 2)
+                                .coerceIn(0.dp, (totalWidth - badgeWidth).coerceAtLeast(0.dp))
+
+                            // Pill badge above indicator
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = badgeStart, y = 0.dp)
+                                    .width(badgeWidth)
+                                    .clip(RoundedCornerShape(AppRadii.Full))
+                                    .background(MaterialTheme.colorScheme.error)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("free_slots_now_badge"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "اکنون • ${formatTimeMinutes(state.nowMinutes)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onError,
+                                    maxLines = 1
+                                )
+                            }
+
+                            // Dot at top edge of bar
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = (clampedBarX - 4.dp).coerceIn(0.dp, (totalWidth - 8.dp).coerceAtLeast(0.dp)), y = 20.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.error)
+                            )
+
+                            // Vertical line through timeline bar
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = (clampedBarX - 1.dp).coerceIn(0.dp, (totalWidth - 2.dp).coerceAtLeast(0.dp)), y = 24.dp)
+                                    .width(2.dp)
+                                    .height(44.dp)
+                                    .background(MaterialTheme.colorScheme.error)
+                                    .testTag("free_slots_current_time_line")
+                            )
+                        }
+                    }
+
+                    // Axis Labels
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -437,11 +537,11 @@ fun FreeSlotsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (primaryDate == state.today) {
+                        if (isTodayChart && nowFraction == null) {
                             Text(
-                                text = "اکنون (${formatTimeMinutes(state.nowMinutes)})",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary
+                                text = "اکنون (${formatTimeMinutes(state.nowMinutes)}) خارج از بازه فعال",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(

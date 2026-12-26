@@ -386,6 +386,33 @@ fun AddEventBottomSheet(
                 }
             }
 
+            // Optional multiline Note input
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "یادداشت (اختیاری)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = draft.note,
+                    onValueChange = { value -> onUpdateDraft { it.copy(note = value) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("event_note_input"),
+                    placeholder = { Text("توضیحات یا نکات تکمیلی...") },
+                    minLines = 3,
+                    maxLines = 5,
+                    singleLine = false,
+                    shape = RoundedCornerShape(AppRadii.Md),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                    )
+                )
+            }
+
             // Live Conflict Alert Banner
             conflictResult?.let { conflict ->
                 Surface(

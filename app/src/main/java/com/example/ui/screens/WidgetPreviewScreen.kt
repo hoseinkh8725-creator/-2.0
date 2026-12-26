@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
@@ -83,14 +84,6 @@ fun WidgetPreviewScreen(
         CalendarRepository.computeBusyMinutes(todayEvents, state.activeStartMinutes, state.activeEndMinutes)
     }
     val freePercent = (((totalWindow - busyMins).coerceAtLeast(0) * 100f) / totalWindow).toInt()
-    val highPriorityEvent = remember(todayEvents, state.nowMinutes, state.widgetShowHighPriority) {
-        if (!state.widgetShowHighPriority) null
-        else todayEvents.firstOrNull { it.event.isHighPriority && it.endMinutes > state.nowMinutes }
-            ?: todayEvents.firstOrNull { it.event.isHighPriority }
-    }
-    val upcoming = remember(todayEvents, highPriorityEvent) {
-        todayEvents.filter { it.event.id != highPriorityEvent?.event?.id }
-    }
 
     val backdropBrush = Brush.verticalGradient(
         colors = listOf(
@@ -169,9 +162,10 @@ fun WidgetPreviewScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "نمایش کارت ویژه اولویت بالا در ویجت",
+                        text = "نمایش نشانگر ستاره برای رویدادهای اولویت بالا",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
                     Switch(
                         checked = state.widgetShowHighPriority,
@@ -233,81 +227,77 @@ fun WidgetPreviewScreen(
                             WidgetAddIconButton(sizeDp = 34, onClick = onOpenAddEvent)
                         }
 
-                        highPriorityEvent?.let { hp ->
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(AppRadii.Md),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f))
-                            ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+                        if (todayEvents.isEmpty()) {
+                            Text(
+                                text = "امروز برنامه‌ای ثبت نشده است",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            todayEvents.take(3).forEach { occ ->
+                                val showStar = occ.event.isHighPriority && state.widgetShowHighPriority
+                                val catHex = state.categoriesById[occ.event.categoryId]?.colorHex
+                                val barColor = if (showStar) {
+                                    CatUrgent
+                                } else if (catHex != null) {
+                                    categoryColorFromHex(catHex)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                                val isRunning = state.nowMinutes in occ.startMinutes until occ.endMinutes
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
                                         modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
                                     ) {
-                                        Icon(
-                                            Icons.Filled.Star,
-                                            contentDescription = null,
-                                            tint = CatUrgent,
-                                            modifier = Modifier.size(16.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(4.dp)
+                                                .height(20.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(barColor)
                                         )
+                                        if (showStar) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Star,
+                                                contentDescription = "اولویت بالا",
+                                                tint = CatUrgent,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = hp.event.title,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            text = occ.event.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (occ.event.hasNote()) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Description,
+                                                contentDescription = "دارای یادداشت",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                     Text(
-                                        text = formatTimeMinutes(hp.startMinutes),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                        text = formatTimeMinutes(occ.startMinutes),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isRunning) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isRunning) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                        }
-
-                        upcoming.firstOrNull()?.let { occ ->
-                            val catHex = state.categoriesById[occ.event.categoryId]?.colorHex
-                            val barColor = if (catHex != null) categoryColorFromHex(catHex) else MaterialTheme.colorScheme.primary
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(4.dp)
-                                            .height(20.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(barColor)
-                                    )
-                                    Text(
-                                        text = occ.event.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = "تا ${formatTimeMinutes(occ.endMinutes)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }
@@ -359,23 +349,36 @@ fun WidgetPreviewScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                        highPriorityEvent?.let { hp ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
+                            Text(
+                                text = "برنامه‌های امروز",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (todayEvents.isEmpty()) {
                                 Text(
-                                    text = "اولویت بالا",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                    text = "امروز برنامه‌ای ثبت نشده است",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(AppRadii.Md),
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f))
-                                ) {
+                            } else {
+                                todayEvents.take(4).forEach { occ ->
+                                    val showStar = occ.event.isHighPriority && state.widgetShowHighPriority
+                                    val catHex = state.categoriesById[occ.event.categoryId]?.colorHex
+                                    val barColor = if (showStar) {
+                                        CatUrgent
+                                    } else if (catHex != null) {
+                                        categoryColorFromHex(catHex)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                    val isRunning = state.nowMinutes in occ.startMinutes until occ.endMinutes
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(AppSpacing.CardGap),
+                                            .clip(RoundedCornerShape(AppRadii.Md))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                            .padding(10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -384,105 +387,78 @@ fun WidgetPreviewScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
                                         ) {
-                                            Icon(
-                                                Icons.Filled.Star,
-                                                contentDescription = null,
-                                                tint = CatUrgent,
-                                                modifier = Modifier.size(18.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(barColor)
                                             )
-                                            Column {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    if (showStar) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Star,
+                                                            contentDescription = "اولویت بالا",
+                                                            tint = CatUrgent,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = occ.event.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (occ.event.hasNote()) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Description,
+                                                            contentDescription = "دارای یادداشت",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                }
+                                                val subText = if (occ.event.location.isNotBlank()) {
+                                                    "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)} • ${occ.event.location}"
+                                                } else {
+                                                    "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)}"
+                                                }
                                                 Text(
-                                                    text = hp.event.title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    text = subText,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (hp.event.location.isNotBlank()) {
-                                                    Text(
-                                                        text = hp.event.location,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                                        maxLines = 1
-                                                    )
-                                                }
                                             }
                                         }
-                                        Text(
-                                            text = relativeStatusLabel(hp, state.nowMinutes),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onErrorContainer
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)) {
-                            Text(
-                                text = "برنامه‌های پیش‌رو",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            upcoming.take(3).forEach { occ ->
-                                val catHex = state.categoriesById[occ.event.categoryId]?.colorHex
-                                val barColor = if (catHex != null) categoryColorFromHex(catHex) else MaterialTheme.colorScheme.primary
-                                val isRunning = state.nowMinutes in occ.startMinutes until occ.endMinutes
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(AppRadii.Md))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(4.dp)
-                                                .height(32.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(barColor)
-                                        )
-                                        Column {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        if (isRunning) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(AppRadii.Full))
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "در حال اجرا",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        } else {
                                             Text(
-                                                text = occ.event.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${formatTimeMinutes(occ.startMinutes)} تا ${formatTimeMinutes(occ.endMinutes)}",
+                                                text = relativeStatusLabel(occ, state.nowMinutes),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    }
-                                    if (isRunning) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(AppRadii.Full))
-                                                .background(MaterialTheme.colorScheme.primary)
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = "در حال اجرا",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary
-                                            )
-                                        }
-                                    } else {
-                                        Text(
-                                            text = relativeStatusLabel(occ, state.nowMinutes),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }

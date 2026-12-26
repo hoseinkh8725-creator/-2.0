@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AppPreferences
 import com.example.data.local.CalendarDatabase
 import com.example.data.local.CalendarRepository
 import com.example.data.local.CategoryEntity
@@ -16,6 +17,8 @@ import com.example.data.local.RepeatRule
 import com.example.data.local.SettingKeys
 import com.example.data.local.TemplateEntity
 import com.example.ui.theme.ThemeMode
+import com.example.util.CategoryDefaults
+import com.example.util.CategoryDeleteMode
 import com.example.util.ExportHelper
 import com.example.util.JalaliCalendar
 import com.example.util.JalaliDate
@@ -46,13 +49,9 @@ enum class CalendarViewMode(val labelFa: String) {
     MONTH("ماه")
 }
 
-enum class EventFilter {
-    ALL,
-    HIGH_PRIORITY,
-    WORK,
-    STUDY,
-    PERSONAL,
-    HEALTH
+object CalendarFilterKeys {
+    const val ALL = "all"
+    const val HIGH_PRIORITY = "high_priority"
 }
 
 enum class DateRangePreset(val labelFa: String) {
@@ -78,7 +77,8 @@ data class AddEventDraft(
     val location: String = "",
     val categoryId: String = "work",
     val isHighPriority: Boolean = false,
-    val repeatRule: RepeatRule = RepeatRule.NONE
+    val repeatRule: RepeatRule = RepeatRule.NONE,
+    val note: String = ""
 )
 
 data class UndoPayload(
@@ -90,12 +90,16 @@ data class UndoPayload(
 data class CalendarUiState(
     val today: JalaliDate = JalaliDate.today(),
     val nowMinutes: Int = JalaliCalendar.currentTimeMinutes(),
+    val onboardingReady: Boolean = false,
+    val showOnboarding: Boolean = false,
     val currentTab: AppTab = AppTab.HOME,
     val showWidgetPreview: Boolean = false,
+    val showCategoriesManager: Boolean = false,
     val showTemplatesSheet: Boolean = false,
     val showExportSheet: Boolean = false,
     val showAddEventSheet: Boolean = false,
     val addEventDraft: AddEventDraft = AddEventDraft(),
+    val selectedEventForDetails: EventEntity? = null,
     val conflictResult: ConflictResult? = null,
     val allEvents: List<EventEntity> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
@@ -115,7 +119,7 @@ data class CalendarUiState(
     val calendarSelectedDate: JalaliDate = JalaliDate.today(),
     val calendarDisplayedYear: Int = JalaliDate.today().year,
     val calendarDisplayedMonth: Int = JalaliDate.today().month,
-    val calendarFilter: EventFilter = EventFilter.ALL,
+    val calendarFilterKey: String = CalendarFilterKeys.ALL,
     val calendarMultiSelect: Boolean = false,
     val calendarSelectedIds: Set<Long> = emptySet(),
     // Free Slots state
@@ -132,10 +136,14 @@ data class CalendarUiState(
 private data class LocalNavState(
     val currentTab: AppTab = AppTab.HOME,
     val showWidgetPreview: Boolean = false,
+    val showCategoriesManager: Boolean = false,
+    val showOnboardingOverlay: Boolean = false,
     val showTemplatesSheet: Boolean = false,
     val showExportSheet: Boolean = false,
     val showAddEventSheet: Boolean = false,
     val addEventDraft: AddEventDraft = AddEventDraft(),
+    val selectedEventForDetailsId: Long? = null,
+    val fallbackEventForDetails: EventEntity? = null,
     val homeSelectedDate: JalaliDate = JalaliDate.today(),
     val homeSearchVisible: Boolean = false,
     val homeSearchQuery: String = ""
@@ -146,7 +154,7 @@ private data class CalendarScreenState(
     val selectedDate: JalaliDate = JalaliDate.today(),
     val displayedYear: Int = JalaliDate.today().year,
     val displayedMonth: Int = JalaliDate.today().month,
-    val filter: EventFilter = EventFilter.ALL,
+    val filterKey: String = CalendarFilterKeys.ALL,
     val multiSelect: Boolean = false,
     val selectedIds: Set<Long> = emptySet()
 )
@@ -163,11 +171,17 @@ private data class AnalysisAndExportState(
 
 class CalendarViewModel(application: Application) : AndroidViewModel(application) {
     private val db = CalendarDatabase.getInstance(application)
-    private val repository = CalendarRepository(db)
+    private val repository = CalendarRepository(
+        db = db,
+        onDataChanged = { SmartCalendarWidgetUpdater.updateAll(application) }
+    )
+    private val appPreferences = AppPreferences(application)
 
     private val localNav = MutableStateFlow(LocalNavState())
     private val calendarState = MutableStateFlow(CalendarScreenState())
     private val analysisState = MutableStateFlow(AnalysisAndExportState())
+    private val clockState = MutableStateFlow(JalaliDate.today() to JalaliCalendar.currentTimeMinutes())
+    private val onboardingSeenState = MutableStateFlow<Boolean?>(null)
 
     private val _snackbarEvents = MutableSharedFlow<UndoPayload>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<UndoPayload> = _snackbarEvents.asSharedFlow()
@@ -175,6 +189,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureDefaultsPresent()
+        }
+        viewModelScope.launch {
+            appPreferences.onboardingSeen.collect { seen ->
+                onboardingSeenState.value = seen
+            }
         }
     }
 
@@ -187,18 +206,32 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         DbSnapshot(events, categories, templates, settings.associate { it.key to it.value })
     }
 
+    private val metaCombined = combine(
+        clockState,
+        onboardingSeenState
+    ) { clock, seen ->
+        clock to seen
+    }
+
     val uiState: StateFlow<CalendarUiState> = combine(
         dbCombined,
         localNav,
         calendarState,
-        analysisState
-    ) { dbSnap, nav, cal, analysis ->
+        analysisState,
+        metaCombined
+    ) { dbSnap, nav, cal, analysis, meta ->
+        val (clockPair, onboardingSeen) = meta
+        val today = clockPair.first
+        val nowMinutes = clockPair.second
         val themeStr = dbSnap.settings[SettingKeys.THEME_MODE] ?: ThemeMode.SYSTEM.name
         val themeMode = ThemeMode.entries.firstOrNull { it.name == themeStr } ?: ThemeMode.SYSTEM
         val activeStart = dbSnap.settings[SettingKeys.ACTIVE_START_MINUTES]?.toIntOrNull() ?: (8 * 60)
         val activeEnd = dbSnap.settings[SettingKeys.ACTIVE_END_MINUTES]?.toIntOrNull() ?: (22 * 60)
         val lastBackup = dbSnap.settings[SettingKeys.LAST_BACKUP_DATE] ?: "—"
         val widgetHp = dbSnap.settings[SettingKeys.WIDGET_SHOW_HIGH_PRIORITY]?.toBooleanStrictOrNull() ?: true
+
+        val onboardingReady = onboardingSeen != null
+        val shouldShowOnboarding = (onboardingSeen == false) || nav.showOnboardingOverlay
 
         val conflict = if (nav.showAddEventSheet) {
             CalendarRepository.detectConflictAndSuggest(
@@ -212,15 +245,24 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             )
         } else null
 
+        val resolvedDetailsEvent = nav.selectedEventForDetailsId?.let { targetId ->
+            dbSnap.events.firstOrNull { it.id == targetId }
+                ?: nav.fallbackEventForDetails?.takeIf { it.id == targetId }
+        }
+
         CalendarUiState(
-            today = JalaliDate.today(),
-            nowMinutes = JalaliCalendar.currentTimeMinutes(),
+            today = today,
+            nowMinutes = nowMinutes,
+            onboardingReady = onboardingReady,
+            showOnboarding = shouldShowOnboarding,
             currentTab = nav.currentTab,
             showWidgetPreview = nav.showWidgetPreview,
+            showCategoriesManager = nav.showCategoriesManager,
             showTemplatesSheet = nav.showTemplatesSheet,
             showExportSheet = nav.showExportSheet,
             showAddEventSheet = nav.showAddEventSheet,
             addEventDraft = nav.addEventDraft,
+            selectedEventForDetails = resolvedDetailsEvent,
             conflictResult = conflict,
             allEvents = dbSnap.events,
             categories = dbSnap.categories,
@@ -238,7 +280,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             calendarSelectedDate = cal.selectedDate,
             calendarDisplayedYear = cal.displayedYear,
             calendarDisplayedMonth = cal.displayedMonth,
-            calendarFilter = cal.filter,
+            calendarFilterKey = cal.filterKey,
             calendarMultiSelect = cal.multiSelect,
             calendarSelectedIds = cal.selectedIds,
             freeSlotsRange = analysis.freeSlotsRange,
@@ -255,17 +297,95 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         initialValue = CalendarUiState()
     )
 
+    // --- Clock ticker (lifecycle-aware caller) ---
+    fun refreshCurrentTime() {
+        clockState.value = JalaliDate.today() to JalaliCalendar.currentTimeMinutes()
+    }
+
+    // --- Onboarding ---
+    fun completeOnboarding() {
+        localNav.value = localNav.value.copy(showOnboardingOverlay = false)
+        onboardingSeenState.value = true
+        viewModelScope.launch {
+            appPreferences.setOnboardingSeen(true)
+        }
+    }
+
+    fun reopenOnboarding() {
+        localNav.value = localNav.value.copy(showOnboardingOverlay = true)
+    }
+
     // --- Navigation ---
     fun selectTab(tab: AppTab) {
-        localNav.value = localNav.value.copy(currentTab = tab, showWidgetPreview = false)
+        localNav.value = localNav.value.copy(
+            currentTab = tab,
+            showWidgetPreview = false,
+            showCategoriesManager = false,
+            selectedEventForDetailsId = null,
+            fallbackEventForDetails = null
+        )
     }
 
     fun openWidgetPreview() {
-        localNav.value = localNav.value.copy(showWidgetPreview = true)
+        localNav.value = localNav.value.copy(showWidgetPreview = true, showCategoriesManager = false)
     }
 
     fun closeWidgetPreview() {
         localNav.value = localNav.value.copy(showWidgetPreview = false)
+    }
+
+    fun openCategoriesManager() {
+        localNav.value = localNav.value.copy(showCategoriesManager = true, showWidgetPreview = false)
+    }
+
+    fun closeCategoriesManager() {
+        localNav.value = localNav.value.copy(showCategoriesManager = false)
+    }
+
+    // --- Dynamic Category Management ---
+    fun addCategory(nameFa: String, onError: (String?) -> Unit) {
+        viewModelScope.launch {
+            val result = repository.addCategory(nameFa)
+            result.onSuccess {
+                onError(null)
+                _snackbarEvents.emit(
+                    UndoPayload(
+                        message = "دسته‌بندی «${it.nameFa}» اضافه شد",
+                        undoLabel = "بستن",
+                        action = {}
+                    )
+                )
+            }.onFailure { err ->
+                onError(err.message ?: "خطا در افزودن دسته‌بندی")
+            }
+        }
+    }
+
+    fun deleteCategory(category: CategoryEntity, mode: CategoryDeleteMode) {
+        viewModelScope.launch {
+            val deleted = repository.deleteCategory(category.id, mode)
+            if (deleted) {
+                if (calendarState.value.filterKey == category.id ||
+                    mode == CategoryDeleteMode.CLEAR_CATEGORY_AND_FILTER
+                ) {
+                    calendarState.value = calendarState.value.copy(filterKey = CalendarFilterKeys.ALL)
+                }
+                if (localNav.value.addEventDraft.categoryId == category.id) {
+                    localNav.value = localNav.value.copy(
+                        addEventDraft = localNav.value.addEventDraft.copy(
+                            categoryId = CategoryDefaults.GENERAL_ID
+                        )
+                    )
+                }
+                _snackbarEvents.emit(
+                    UndoPayload(
+                        message = "دسته‌بندی «${category.nameFa}» حذف شد",
+                        undoLabel = "بستن",
+                        action = {}
+                    )
+                )
+            }
+        }
     }
 
     fun openTemplatesSheet() {
@@ -323,6 +443,37 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun openEventDetails(event: EventEntity) {
+        localNav.value = localNav.value.copy(
+            selectedEventForDetailsId = event.id,
+            fallbackEventForDetails = event,
+            showWidgetPreview = false,
+            showCategoriesManager = false
+        )
+    }
+
+    fun openEventDetailsById(eventId: Long) {
+        if (eventId <= 0L) return
+        val existing = uiState.value.allEvents.firstOrNull { it.id == eventId }
+        if (existing != null) {
+            openEventDetails(existing)
+            return
+        }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { repository.getEventById(eventId) }
+            if (loaded != null) {
+                openEventDetails(loaded)
+            }
+        }
+    }
+
+    fun closeEventDetails() {
+        localNav.value = localNav.value.copy(
+            selectedEventForDetailsId = null,
+            fallbackEventForDetails = null
+        )
+    }
+
     fun openEditEventSheet(event: EventEntity) {
         localNav.value = localNav.value.copy(
             showAddEventSheet = true,
@@ -335,7 +486,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 location = event.location,
                 categoryId = event.categoryId,
                 isHighPriority = event.isHighPriority,
-                repeatRule = event.repeatRuleEnum()
+                repeatRule = event.repeatRuleEnum(),
+                note = event.note.orEmpty()
             )
         )
     }
@@ -381,9 +533,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             (draft.startMinutes + 30).coerceAtMost(23 * 60 + 59)
         }
         viewModelScope.launch {
+            val normalizedNote = CalendarRepository.normalizeNote(draft.note)
             val editingId = draft.editingEventId
             if (editingId != null) {
                 val previous = uiState.value.allEvents.firstOrNull { it.id == editingId }
+                    ?: localNav.value.fallbackEventForDetails?.takeIf { it.id == editingId }
                 val updated = EventEntity(
                     id = editingId,
                     title = title,
@@ -394,10 +548,13 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     categoryId = draft.categoryId,
                     isHighPriority = draft.isHighPriority,
                     repeatRule = draft.repeatRule.name,
-                    createdAt = previous?.createdAt ?: System.currentTimeMillis()
+                    createdAt = previous?.createdAt ?: System.currentTimeMillis(),
+                    note = normalizedNote
                 )
                 repository.updateEvent(updated)
-                refreshWidgets()
+                if (localNav.value.selectedEventForDetailsId == editingId) {
+                    localNav.value = localNav.value.copy(fallbackEventForDetails = updated)
+                }
                 if (previous != null) {
                     _snackbarEvents.emit(
                         UndoPayload(
@@ -405,7 +562,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                             undoLabel = "بازگردانی",
                             action = {
                                 repository.updateEvent(previous)
-                                refreshWidgets()
                             }
                         )
                     )
@@ -419,10 +575,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     location = draft.location.trim(),
                     categoryId = draft.categoryId,
                     isHighPriority = draft.isHighPriority,
-                    repeatRule = draft.repeatRule.name
+                    repeatRule = draft.repeatRule.name,
+                    note = normalizedNote
                 )
                 repository.addEvent(created)
-                refreshWidgets()
             }
             localNav.value = localNav.value.copy(
                 showAddEventSheet = false,
@@ -444,7 +600,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 createdAt = System.currentTimeMillis()
             )
             repository.addEvent(copy)
-            refreshWidgets()
             _snackbarEvents.emit(
                 UndoPayload(
                     message = "کپی از «${event.title}» ثبت شد",
@@ -458,14 +613,18 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     fun deleteEvent(event: EventEntity) {
         viewModelScope.launch {
             repository.deleteEvent(event)
-            refreshWidgets()
+            if (localNav.value.selectedEventForDetailsId == event.id) {
+                localNav.value = localNav.value.copy(
+                    selectedEventForDetailsId = null,
+                    fallbackEventForDetails = null
+                )
+            }
             _snackbarEvents.emit(
                 UndoPayload(
                     message = "رویداد «${event.title}» حذف شد",
                     undoLabel = "بازگردانی",
                     action = {
                         repository.addEvent(event)
-                        refreshWidgets()
                     }
                 )
             )
@@ -482,14 +641,18 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 multiSelect = false,
                 selectedIds = emptySet()
             )
-            refreshWidgets()
+            if (localNav.value.selectedEventForDetailsId in ids) {
+                localNav.value = localNav.value.copy(
+                    selectedEventForDetailsId = null,
+                    fallbackEventForDetails = null
+                )
+            }
             _snackbarEvents.emit(
                 UndoPayload(
                     message = "${backup.size.toPersianDigits()} رویداد حذف شد",
                     undoLabel = "بازگردانی",
                     action = {
                         repository.restoreEvents(backup)
-                        refreshWidgets()
                     }
                 )
             )
@@ -518,8 +681,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    fun setCalendarFilter(filter: EventFilter) {
-        calendarState.value = calendarState.value.copy(filter = filter)
+    fun setCalendarFilterKey(filterKey: String) {
+        calendarState.value = calendarState.value.copy(filterKey = filterKey)
     }
 
     fun toggleCalendarMultiSelect() {
@@ -559,7 +722,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.setSetting(SettingKeys.ACTIVE_START_MINUTES, startMinutes.toString())
             repository.setSetting(SettingKeys.ACTIVE_END_MINUTES, endMinutes.toString())
-            refreshWidgets()
         }
     }
 
@@ -698,7 +860,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     fun setWidgetShowHighPriority(show: Boolean) {
         viewModelScope.launch {
             repository.setSetting(SettingKeys.WIDGET_SHOW_HIGH_PRIORITY, show.toString())
-            refreshWidgets()
         }
     }
 
@@ -756,7 +917,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     -1
                 }
             }
-            if (resultCount >= 0) refreshWidgets()
             _snackbarEvents.emit(
                 UndoPayload(
                     message = if (resultCount >= 0) {
@@ -775,10 +935,6 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _snackbarEvents.emit(UndoPayload(message = message, undoLabel = "بستن", action = {}))
         }
-    }
-
-    private suspend fun refreshWidgets() {
-        SmartCalendarWidgetUpdater.updateAll(getApplication())
     }
 
     private data class DbSnapshot(
